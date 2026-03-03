@@ -1,8 +1,8 @@
+data/raw/
+data/processed/
+data/ir_collections/
+indexes/
+runs/
 venv/
 __pycache__/
 *.pyc
-.env
-.DS_Store
-data/raw/
-data/processed/
-indexes/
