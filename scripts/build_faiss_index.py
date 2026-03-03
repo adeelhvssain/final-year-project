@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import time
 from pathlib import Path
 
@@ -9,14 +10,28 @@ import faiss
 import numpy as np
 
 
-EMBEDDINGS_PATH = Path("embeddings/10k/embeddings.npy")
-OUTPUT_INDEX_PATH = Path("indexes/faiss/10k/index.faiss")
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Build a FAISS IndexFlatIP.")
+    parser.add_argument(
+        "--embeddings_path",
+        type=Path,
+        default=Path("embeddings/10k/embeddings.npy"),
+        help="Path to float32 embeddings .npy file.",
+    )
+    parser.add_argument(
+        "--output_index_path",
+        type=Path,
+        default=Path("indexes/faiss/10k/index.faiss"),
+        help="Output FAISS index path.",
+    )
+    return parser.parse_args()
 
 
 def main() -> None:
+    args = parse_args()
     start = time.perf_counter()
 
-    vectors = np.load(EMBEDDINGS_PATH)
+    vectors = np.load(args.embeddings_path)
     if vectors.dtype != np.float32:
         vectors = vectors.astype(np.float32, copy=False)
 
@@ -27,11 +42,11 @@ def main() -> None:
     index = faiss.IndexFlatIP(dim)
     index.add(vectors)
 
-    OUTPUT_INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
-    faiss.write_index(index, str(OUTPUT_INDEX_PATH))
+    args.output_index_path.parent.mkdir(parents=True, exist_ok=True)
+    faiss.write_index(index, str(args.output_index_path))
 
     elapsed = time.perf_counter() - start
-    file_size_bytes = OUTPUT_INDEX_PATH.stat().st_size
+    file_size_bytes = args.output_index_path.stat().st_size
     file_size_mb = file_size_bytes / (1024 * 1024)
 
     print(f"dimension: {dim}")
