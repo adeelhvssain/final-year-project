@@ -1,0 +1,4 @@
+{"method": "hybrid_rrf", "size": 10000, "k": 10, "candidate_k": 100, "rrf_k": 60, "n_queries": 200, "mean_ms": 13.5986, "median_ms": 12.5182, "p95_ms": 14.9522, "p99_ms": 43.0017, "qps": 73.5372}
+{"method": "hybrid_rrf", "size": 25000, "k": 10, "candidate_k": 100, "rrf_k": 60, "n_queries": 200, "mean_ms": 12.8899, "median_ms": 12.7965, "p95_ms": 13.8898, "p99_ms": 14.825, "qps": 77.5804}
+{"method": "hybrid_rrf", "size": 50000, "k": 10, "candidate_k": 100, "rrf_k": 60, "n_queries": 200, "mean_ms": 14.6333, "median_ms": 13.6135, "p95_ms": 15.2696, "p99_ms": 45.8653, "qps": 68.3375}
+{"method": "hybrid_rrf", "size": 100000, "k": 10, "candidate_k": 100, "rrf_k": 60, "n_queries": 200, "mean_ms": 16.1, "median_ms": 15.3781, "p95_ms": 22.1474, "p99_ms": 25.4224, "qps": 62.1117}
