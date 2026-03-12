@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -19,15 +20,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(PROJECT_ROOT))
 
 SYSTEM_INSTRUCTION = (
-    "Answer using ONLY the provided context. "
-    "If the answer is not in the context, reply exactly: "
-    "I don't know based on the provided context. "
-    "Answer in ONE short sentence."
+"Answer using ONLY the provided context. Return ONLY the exact answer span copied from the context. Do NOT paraphrase. Do NOT add words. Do NOT explain. If the answer is not in the context return exactly: 'I dont know based on the provided context.'"
 )
-MODEL_NAME = "gpt-5"
+MODEL_NAME = "gpt-5-mini"
 VALID_RETRIEVERS = ("bm25", "dense", "hybrid")
 VALID_SIZES = ("10k", "25k", "50k", "100k")
 DETAILED_OUTPUT_PATH = Path("results/rag_latency_openai_detailed.jsonl")
+
 
 
 def parse_args() -> argparse.Namespace:
@@ -101,7 +100,7 @@ def load_env_or_raise() -> None:
         )
 
 
-def load_queries(path: Path) -> list[dict[str, str]]:
+def load_queries(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         raise FileNotFoundError(f"Query file does not exist: {path}")
 
@@ -122,13 +121,17 @@ def load_queries(path: Path) -> list[dict[str, str]]:
                 raise ValueError(f"Malformed query object at {path}:{line_no}")
 
             qid = str(obj.get("qid", "")).strip()
-            query = str(obj.get("query", "")).strip()
+            query = str(obj.get("query", "") or obj.get("question", "")).strip()
             if not qid or not query:
                 raise ValueError(
                     f"Missing qid/query at {path}:{line_no}. "
-                    f"Expected {{\"qid\":\"...\",\"query\":\"...\"}}"
+                    f"Expected {{\"qid\":\"...\",\"query\":\"...\"}} or {{\"qid\":\"...\",\"question\":\"...\"}}"
                 )
-            rows.append({"qid": qid, "query": query})
+            answer = None
+            if "answer" in obj:
+                answer_value = str(obj.get("answer", "") or "").strip()
+                answer = answer_value if answer_value else None
+            rows.append({"qid": qid, "query": query, "answer": answer})
 
     if not rows:
         raise ValueError(f"No valid queries loaded from {path}")
@@ -240,18 +243,22 @@ def normalize_whitespace(text: str) -> str:
     return " ".join(str(text).split()).strip()
 
 
+def normalize_answer_text(text: str | None) -> str:
+    normalized = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    if not normalized:
+        return ""
+    return normalized.rstrip(".,;:!?\"'")
+
+
 def build_prompt(question: str, passages: list[dict[str, str]]) -> str:
-    lines = [f"Question: {normalize_whitespace(question)}", "", "Context passages:"]
+    lines = [f"Question: {normalize_whitespace(question)}", "Context passages:"]
     if not passages:
         lines.append("1. [No passages retrieved]")
         return "\n".join(lines)
 
     for row in passages:
-        rank = row["rank"]
-        doc_id = row["doc_id"] or "[missing]"
-        title = row["title"] or "[none]"
         text = normalize_whitespace(row["text"]) or "[missing text]"
-        lines.append(f"{rank}. [doc_id: {doc_id}] [title: {title}] {text}")
+        lines.append(f"{row['rank']}. {text}")
 
     return "\n".join(lines)
 
@@ -414,6 +421,50 @@ def extract_usage(response: Any) -> dict[str, int]:
     return result
 
 
+def is_response_successful(answer: str) -> bool:
+    normalized = normalize_answer_text(answer)
+    if not normalized:
+        return False
+    return not normalized.startswith("i dont know")
+
+
+def is_exact_match(answer: str, gold_answer: str | None) -> bool | None:
+    if gold_answer is None:
+        return None
+    normalized_gold = normalize_answer_text(gold_answer)
+    if not normalized_gold:
+        return None
+    return normalize_answer_text(answer) == normalized_gold
+
+
+def is_substring_match(answer: str, gold_answer: str | None) -> bool | None:
+    if gold_answer is None:
+        return None
+    normalized_gold = normalize_answer_text(gold_answer)
+    normalized_answer = normalize_answer_text(answer)
+    if not normalized_gold or not normalized_answer:
+        return None
+    return (
+        normalized_gold in normalized_answer
+        or normalized_answer in normalized_gold
+    )
+
+
+def is_supported_by_context(
+    passages: list[dict[str, str]],
+    gold_answer: str | None,
+) -> bool | None:
+    if gold_answer is None:
+        return None
+    normalized_gold = normalize_answer_text(gold_answer)
+    if not normalized_gold:
+        return None
+    return any(
+        normalized_gold in normalize_answer_text(passage.get("text", ""))
+        for passage in passages
+    )
+
+
 def run_one_api_call(
     client: OpenAI,
     question: str,
@@ -432,7 +483,7 @@ def run_one_api_call(
                 "content": [{"type": "input_text", "text": user_prompt}],
             },
         ],
-        max_output_tokens=60,
+        max_output_tokens=100,
         reasoning={"effort": "minimal"},
         text={"verbosity": "low"},
     )
@@ -480,11 +531,56 @@ def summarise_metrics(
     total_ms = [row["total_time_s"] * 1000.0 for row in per_query_rows]
     total_time_s = sum(row["total_time_s"] for row in per_query_rows)
     n_queries = len(per_query_rows)
+    response_count = sum(1 for row in per_query_rows if row.get("response_success"))
+    response_rate_pct = (
+        response_count / n_queries * 100.0 if n_queries > 0 else 0.0
+    )
+    exact_match_rows = [
+        row for row in per_query_rows if row.get("exact_match") is not None
+    ]
+    exact_match_count = sum(
+        1 for row in exact_match_rows if row.get("exact_match", False)
+    )
+    exact_match_rate_pct = (
+        exact_match_count / len(exact_match_rows) * 100.0
+        if exact_match_rows
+        else 0.0
+    )
+    substring_match_rows = [
+        row for row in per_query_rows if row.get("substring_match") is not None
+    ]
+    substring_match_count = sum(
+        1 for row in substring_match_rows if row.get("substring_match", False)
+    )
+    substring_match_rate_pct = (
+        substring_match_count / len(substring_match_rows) * 100.0
+        if substring_match_rows
+        else 0.0
+    )
+    supported_rows = [
+        row for row in per_query_rows if row.get("supported_by_context") is not None
+    ]
+    supported_by_context_count = sum(
+        1 for row in supported_rows if row.get("supported_by_context", False)
+    )
+    supported_by_context_rate_pct = (
+        supported_by_context_count / len(supported_rows) * 100.0
+        if supported_rows
+        else 0.0
+    )
 
     return {
         "method": method,
         "size": size_token,
         "n_queries": n_queries,
+        "response_count": response_count,
+        "response_rate_pct": round(response_rate_pct, 2),
+        "exact_match_count": exact_match_count,
+        "exact_match_rate_pct": round(exact_match_rate_pct, 2),
+        "substring_match_count": substring_match_count,
+        "substring_match_rate_pct": round(substring_match_rate_pct, 2),
+        "supported_by_context_count": supported_by_context_count,
+        "supported_by_context_rate_pct": round(supported_by_context_rate_pct, 2),
         "mean_retrieval_ms": round(statistics.mean(retrieval_ms), 4) if retrieval_ms else 0.0,
         "median_retrieval_ms": round(statistics.median(retrieval_ms), 4) if retrieval_ms else 0.0,
         "p95_retrieval_ms": round(percentile(retrieval_ms, 0.95), 4),
@@ -552,6 +648,7 @@ def benchmark_combination(
     for item in queries:
         qid = item["qid"]
         query = item["query"]
+        gold_answer = item.get("answer", "")
 
         retrieval_time_s = 0.0
         generation_time_s = 0.0
@@ -582,6 +679,38 @@ def benchmark_combination(
                 answer = f"[generation error] {format_api_error(exc)}"
 
         total_time_s = time.perf_counter() - total_start
+        response_success = is_response_successful(answer)
+        response_label = "answered" if response_success else "fallback"
+        exact_match = is_exact_match(answer, gold_answer)
+        substring_match = is_substring_match(answer, gold_answer)
+        supported_by_context = is_supported_by_context(passages, gold_answer)
+        if gold_answer is None:
+            exact_match = None
+            substring_match = None
+            supported_by_context = None
+
+        if gold_answer is None:
+            failure_type = "no_gold_reference"
+        elif supported_by_context is True and not response_success:
+            failure_type = "generation_failed"
+        elif supported_by_context is False and not response_success:
+            failure_type = "retrieval_failed"
+        elif response_success and substring_match is False:
+            failure_type = "hallucinated_or_incorrect"
+        elif response_success:
+            if exact_match is True:
+                failure_type = "exact_match"
+            elif substring_match is True:
+                failure_type = "substring_match"
+            else:
+                failure_type = "answered"
+        else:
+            failure_type = "unclassified"
+
+        retrieved_titles = [p.get("title", "") for p in passages]
+        retrieved_passage_snippets = [
+            (normalize_whitespace(p.get("text", ""))[:200]) for p in passages
+        ]
         row: dict[str, Any] = {
             "qid": qid,
             "query": query,
@@ -593,7 +722,16 @@ def benchmark_combination(
             "generation_time_s": round(generation_time_s, 6),
             "total_time_s": round(total_time_s, 6),
             "answer": answer,
+            "gold_answer": gold_answer,
+            "response_label": response_label,
+            "response_success": response_success,
+            "exact_match": exact_match,
+            "substring_match": substring_match,
+            "supported_by_context": supported_by_context,
+            "failure_type": failure_type,
             "doc_ids": doc_ids,
+            "retrieved_titles": retrieved_titles,
+            "retrieved_passage_snippets": retrieved_passage_snippets,
         }
         row.update(usage)
         detailed_rows.append(row)
@@ -613,7 +751,8 @@ def print_console_summary(rows: list[dict[str, Any]]) -> None:
     print("\nOpenAI RAG Latency Summary")
     print(
         f"{'retriever':>10} {'size':>6} {'mean_ret_ms':>12} "
-        f"{'mean_gen_ms':>12} {'mean_total_ms':>13} {'qps':>8}"
+        f"{'mean_gen_ms':>12} {'mean_total_ms':>13} {'qps':>8} "
+        f"{'response_%':>10} {'exact_match_%':>13} {'substring_match_%':>16} {'supported_%':>11}"
     )
     for row in rows:
         print(
@@ -621,7 +760,11 @@ def print_console_summary(rows: list[dict[str, Any]]) -> None:
             f"{row['mean_retrieval_ms']:>12.4f} "
             f"{row['mean_generation_ms']:>12.4f} "
             f"{row['mean_total_ms']:>13.4f} "
-            f"{row['qps']:>8.4f}"
+            f"{row['qps']:>8.4f} "
+            f"{row['response_rate_pct']:>10.2f} "
+            f"{row['exact_match_rate_pct']:>13.2f} "
+            f"{row['substring_match_rate_pct']:>16.2f} "
+            f"{row['supported_by_context_rate_pct']:>11.2f}"
         )
 
 
@@ -675,6 +818,15 @@ def main() -> int:
     write_jsonl(DETAILED_OUTPUT_PATH, detailed_rows)
     write_jsonl(args.output, summary_rows)
     print_console_summary(summary_rows)
+    total_prompts = len(detailed_rows)
+    response_total = sum(1 for row in detailed_rows if row.get("response_success"))
+    overall_response_pct = (
+        response_total / total_prompts * 100.0 if total_prompts > 0 else 0.0
+    )
+    print(
+        f"\nOverall success rate: {response_total}/{total_prompts} "
+        f"({overall_response_pct:.2f}%)"
+    )
     print(f"\nWrote detailed rows to {DETAILED_OUTPUT_PATH}")
     print(f"Wrote summary rows to {args.output}")
     return 0

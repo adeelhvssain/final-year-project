@@ -23,7 +23,7 @@ SYSTEM_INSTRUCTION = (
     "I don't know based on the provided context. "
     "Answer in ONE short sentence."
 )
-MODEL_NAME = "gpt-5"
+MODEL_NAME = "gpt-5-mini"
 
 
 def parse_args() -> argparse.Namespace:
