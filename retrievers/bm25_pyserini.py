@@ -16,6 +16,7 @@ class BM25PyseriniRetriever:
     """Simple BM25 retriever for indexed collections."""
 
     def __init__(self, index_dir: str, k: int = 10) -> None:
+        """Store index path and configured top-k setting."""
         self.index_dir = index_dir
         self.k = k
         self.searcher = LuceneSearcher(index_dir)

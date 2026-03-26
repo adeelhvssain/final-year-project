@@ -1,4 +1,8 @@
-"""Benchmark hybrid RRF retrieval latency across corpus sizes."""
+"""Benchmark hybrid RRF retrieval latency across corpus sizes.
+
+Use this when you want to compare retrieval-only latency for the fused BM25+dense
+pipeline as corpus size changes.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from retrievers.hybrid_rrf import HybridRRFRetriever
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse CLI options for the benchmark run."""
     parser = argparse.ArgumentParser(description="Benchmark hybrid RRF retrieval latency.")
     parser.add_argument(
         "--queries",
@@ -41,6 +46,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def parse_size_token(token: str) -> int:
+    """Translate size tokens like `10k` or `1m` into integer counts."""
     t = token.strip().lower()
     if t.endswith("k"):
         return int(t[:-1]) * 1_000
@@ -50,6 +56,7 @@ def parse_size_token(token: str) -> int:
 
 
 def load_queries(path: Path) -> list[str]:
+    """Load query strings from a query JSONL file."""
     queries: list[str] = []
     with path.open("r", encoding="utf-8") as f:
         for line in f:
@@ -64,6 +71,7 @@ def load_queries(path: Path) -> list[str]:
 
 
 def percentile(values: list[float], p: float) -> float:
+    """Compute percentile with linear interpolation (for p95/p99 style values)."""
     if not values:
         return 0.0
     xs = sorted(values)
@@ -84,6 +92,7 @@ def benchmark_size(
     candidate_k: int,
     rrf_k: int,
 ) -> dict:
+    """Run a full retrieval pass for one size token and return latency stats."""
     bm25 = BM25PyseriniRetriever(index_dir=f"indexes/bm25/{size_token}", k=candidate_k)
     dense = DenseFaissRetriever(
         index_path=f"indexes/faiss/{size_token}/index.faiss",
@@ -133,6 +142,7 @@ def benchmark_size(
 
 
 def print_summary(rows: list[dict]) -> None:
+    """Print a compact latency summary table."""
     print("\nHybrid (BM25 + Dense + RRF) Latency Summary")
     print(
         f"{'size':>8} {'mean_ms':>10} {'median_ms':>10} {'p95_ms':>10} {'p99_ms':>10} {'qps':>10}"
@@ -145,6 +155,7 @@ def print_summary(rows: list[dict]) -> None:
 
 
 def main() -> None:
+    """Run benchmarks for requested sizes and persist rows to results file."""
     args = parse_args()
     queries = load_queries(args.queries)
     if not queries:

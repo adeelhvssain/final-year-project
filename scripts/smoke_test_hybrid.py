@@ -13,6 +13,7 @@ from retrievers.hybrid_rrf import HybridRRFRetriever
 
 
 def main() -> None:
+    """Build a small hybrid pipeline and run sample retrieval queries."""
     bm25 = BM25PyseriniRetriever(index_dir="indexes/bm25/10k", k=100)
     dense = DenseFaissRetriever(
         index_path="indexes/faiss/10k/index.faiss",
@@ -34,11 +35,13 @@ def main() -> None:
     ]
 
     for query in queries:
+        # Time retrieval end-to-end so you can compare latency behavior quickly.
         start = time.perf_counter()
         results = hybrid.search(query)
         elapsed = time.perf_counter() - start
 
         print(f"\nQuery: {query}")
+        # Print a ranked list so you can inspect score quality at a glance.
         for rank, item in enumerate(results, start=1):
             print(f"{rank}. {item['doc_id']} ({item['score']:.6f})")
         print(f"Total time: {elapsed:.6f}s")

@@ -27,9 +27,11 @@ VALID_RETRIEVERS = ("bm25", "dense", "hybrid")
 VALID_SIZES = ("10k", "25k", "50k", "100k")
 DETAILED_OUTPUT_PATH = Path("results/rag_latency_openai_detailed.jsonl")
 
+# Top-level pipeline constants for compatibility with existing benchmark scripts.
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse CLI parameters for full RAG benchmark runs."""
     parser = argparse.ArgumentParser(
         description="Benchmark end-to-end RAG latency with OpenAI Responses API."
     )
@@ -73,6 +75,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def parse_size_tokens(raw_sizes: str) -> list[str]:
+    """Normalize and validate size tokens (e.g. `10k`, `100k`)."""
     tokens = [token.strip().lower() for token in raw_sizes.split(",") if token.strip()]
     if not tokens:
         raise ValueError("No sizes provided.")
@@ -85,6 +88,7 @@ def parse_size_tokens(raw_sizes: str) -> list[str]:
 
 
 def load_env_or_raise() -> None:
+    """Load and verify the OpenAI API key from `.env`."""
     env_path = PROJECT_ROOT / ".env"
     if not env_path.exists():
         raise FileNotFoundError(
@@ -101,6 +105,7 @@ def load_env_or_raise() -> None:
 
 
 def load_queries(path: Path) -> list[dict[str, Any]]:
+    """Load query rows; keep optional gold answer when present."""
     if not path.exists():
         raise FileNotFoundError(f"Query file does not exist: {path}")
 
@@ -140,6 +145,7 @@ def load_queries(path: Path) -> list[dict[str, Any]]:
 
 
 def get_paths(size_token: str) -> dict[str, Path]:
+    """Map one corpus size token to required corpus/index file paths."""
     return {
         "corpus": PROJECT_ROOT / "data" / "processed" / f"passages_{size_token}.jsonl",
         "bm25_index": PROJECT_ROOT / "indexes" / "bm25" / size_token,
@@ -149,6 +155,7 @@ def get_paths(size_token: str) -> dict[str, Path]:
 
 
 def validate_required_files(retriever_name: str, size_token: str) -> None:
+    """Fail early if the requested retriever resources are unavailable."""
     paths = get_paths(size_token)
     required = [paths["corpus"]]
 
@@ -171,6 +178,7 @@ def validate_required_files(retriever_name: str, size_token: str) -> None:
 
 
 def load_passage_lookup(size_token: str) -> dict[str, dict[str, str]]:
+    """Load passage dictionary keyed by `id` and `doc_id` for quick lookup."""
     corpus_path = get_paths(size_token)["corpus"]
     lookup: dict[str, dict[str, str]] = {}
     with corpus_path.open("r", encoding="utf-8") as f:
@@ -197,6 +205,7 @@ def load_passage_lookup(size_token: str) -> dict[str, dict[str, str]]:
 
 
 def load_retriever(retriever_name: str, size_token: str, retrieve_k: int) -> Any:
+    """Build and return the selected retriever instance."""
     if retriever_name == "bm25":
         from retrievers.bm25_pyserini import BM25PyseriniRetriever
 
@@ -240,10 +249,12 @@ def load_retriever(retriever_name: str, size_token: str, retrieve_k: int) -> Any
 
 
 def normalize_whitespace(text: str) -> str:
+    """Compress whitespace; used for clean prompt snippets and logs."""
     return " ".join(str(text).split()).strip()
 
 
 def normalize_answer_text(text: str | None) -> str:
+    """Normalize answer strings for robust matching across punctuation/case."""
     normalized = re.sub(r"\s+", " ", str(text or "")).strip().lower()
     if not normalized:
         return ""
@@ -251,6 +262,7 @@ def normalize_answer_text(text: str | None) -> str:
 
 
 def build_prompt(question: str, passages: list[dict[str, str]]) -> str:
+    """Build the final user-facing context prompt."""
     lines = [f"Question: {normalize_whitespace(question)}", "Context passages:"]
     if not passages:
         lines.append("1. [No passages retrieved]")
@@ -269,6 +281,7 @@ def retrieve_top_k(
     lookup: dict[str, dict[str, str]],
     k: int,
 ) -> tuple[list[dict[str, str]], list[str]]:
+    """Retrieve top-k passages and return both full passage dicts and doc ids."""
     results = retriever.search(question)
     passages: list[dict[str, str]] = []
     doc_ids: list[str] = []
@@ -290,6 +303,7 @@ def retrieve_top_k(
 
 
 def extract_answer_text(response: Any) -> str:
+    """Extract generated answer text from different response payload shapes."""
     output_text = getattr(response, "output_text", None)
     if output_text:
         return str(output_text).strip()
@@ -332,6 +346,7 @@ def extract_answer_text(response: Any) -> str:
 
 
 def extract_refusal_text(response: Any) -> str:
+    """Extract refusal text if API returns an explicit refusal block."""
     chunks: list[str] = []
 
     output_items = getattr(response, "output", None)
@@ -371,6 +386,7 @@ def extract_refusal_text(response: Any) -> str:
 
 
 def get_response_status(response: Any) -> tuple[str, str]:
+    """Pull response status/incomplete reason for debug fallback handling."""
     status = str(getattr(response, "status", "") or "")
     incomplete_reason = ""
 
@@ -395,6 +411,7 @@ def get_response_status(response: Any) -> tuple[str, str]:
 
 
 def extract_usage(response: Any) -> dict[str, int]:
+    """Read token usage counters when available."""
     usage = getattr(response, "usage", None)
     if usage is None:
         return {}
@@ -422,6 +439,7 @@ def extract_usage(response: Any) -> dict[str, int]:
 
 
 def is_response_successful(answer: str) -> bool:
+    """Mark answer as successful unless empty or fallback string."""
     normalized = normalize_answer_text(answer)
     if not normalized:
         return False
@@ -429,6 +447,7 @@ def is_response_successful(answer: str) -> bool:
 
 
 def is_exact_match(answer: str, gold_answer: str | None) -> bool | None:
+    """Exact normalized equality check when gold answer is available."""
     if gold_answer is None:
         return None
     normalized_gold = normalize_answer_text(gold_answer)
@@ -438,6 +457,7 @@ def is_exact_match(answer: str, gold_answer: str | None) -> bool | None:
 
 
 def is_substring_match(answer: str, gold_answer: str | None) -> bool | None:
+    """Check either direction substring inclusion for partial credit behavior."""
     if gold_answer is None:
         return None
     normalized_gold = normalize_answer_text(gold_answer)
@@ -454,6 +474,7 @@ def is_supported_by_context(
     passages: list[dict[str, str]],
     gold_answer: str | None,
 ) -> bool | None:
+    """Check whether the gold answer text appears in any retrieved passage."""
     if gold_answer is None:
         return None
     normalized_gold = normalize_answer_text(gold_answer)
@@ -470,6 +491,7 @@ def run_one_api_call(
     question: str,
     passages: list[dict[str, str]],
 ) -> tuple[str, dict[str, int]]:
+    """Call OpenAI once and return text answer plus usage counters."""
     user_prompt = build_prompt(question, passages)
     response = client.responses.create(
         model=MODEL_NAME,
@@ -509,6 +531,7 @@ def run_one_api_call(
 
 
 def percentile(values: list[float], p: float) -> float:
+    """Utility percentile helper for p95/p99 calculations."""
     if not values:
         return 0.0
     xs = sorted(values)
@@ -526,6 +549,7 @@ def summarise_metrics(
     size_token: str,
     per_query_rows: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    """Build summary latency + quality metrics for one retriever-size run."""
     retrieval_ms = [row["retrieval_time_s"] * 1000.0 for row in per_query_rows]
     generation_ms = [row["generation_time_s"] * 1000.0 for row in per_query_rows]
     total_ms = [row["total_time_s"] * 1000.0 for row in per_query_rows]
@@ -595,6 +619,7 @@ def summarise_metrics(
 
 
 def format_api_error(exc: Exception) -> str:
+    """Translate OpenAI exceptions into readable messages."""
     api_connection_error = getattr(openai, "APIConnectionError", None)
     api_timeout_error = getattr(openai, "APITimeoutError", None)
     rate_limit_error = getattr(openai, "RateLimitError", None)
@@ -623,6 +648,7 @@ def benchmark_combination(
     retrieve_k: int,
     k: int,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Run warmup + full-query benchmark for a single retriever/size combo."""
     validate_required_files(retriever_name, size_token)
     retriever = load_retriever(retriever_name, size_token, retrieve_k)
     lookup = load_passage_lookup(size_token)
@@ -741,6 +767,7 @@ def benchmark_combination(
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Persist each row as one JSON object per line."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for row in rows:
@@ -748,6 +775,7 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def print_console_summary(rows: list[dict[str, Any]]) -> None:
+    """Print summary table for all completed combinations."""
     print("\nOpenAI RAG Latency Summary")
     print(
         f"{'retriever':>10} {'size':>6} {'mean_ret_ms':>12} "
@@ -769,6 +797,7 @@ def print_console_summary(rows: list[dict[str, Any]]) -> None:
 
 
 def main() -> int:
+    """CLI entrypoint: load inputs, run combinations, save outputs."""
     args = parse_args()
     if args.retrieve_k < 1 or args.k < 1:
         print("Error: --retrieve_k and --k must be >= 1.", file=sys.stderr)

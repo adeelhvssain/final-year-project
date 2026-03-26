@@ -1,4 +1,8 @@
-"""Benchmark SBERT + FAISS dense retrieval latency across corpus sizes."""
+"""Benchmark SBERT + FAISS dense retrieval latency across corpus sizes.
+
+This script handles dependency bootstrapping (build embeddings/index if missing),
+then measures only retrieval search latency.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from sentence_transformers import SentenceTransformer
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse benchmark flags for model, sizes, and output configuration."""
     parser = argparse.ArgumentParser(
         description="Benchmark dense retrieval latency across corpus sizes."
     )
@@ -48,6 +53,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def parse_size_token(token: str) -> int:
+    """Convert `10k`/`1m` style size tokens into integers."""
     t = token.strip().lower()
     if t.endswith("k"):
         return int(t[:-1]) * 1_000
@@ -57,6 +63,7 @@ def parse_size_token(token: str) -> int:
 
 
 def load_queries(path: Path) -> list[str]:
+    """Load query strings from a query JSONL file."""
     queries: list[str] = []
     with path.open("r", encoding="utf-8") as f:
         for line in f:
@@ -71,6 +78,7 @@ def load_queries(path: Path) -> list[str]:
 
 
 def percentile(values: list[float], p: float) -> float:
+    """Compute an interpolated percentile from a numeric list."""
     if not values:
         return 0.0
     xs = sorted(values)
@@ -84,6 +92,7 @@ def percentile(values: list[float], p: float) -> float:
 
 
 def load_ids(path: Path) -> list[str]:
+    """Load passage IDs used by FAISS index positions."""
     ids: list[str] = []
     with path.open("r", encoding="utf-8") as f:
         for line in f:
@@ -94,16 +103,19 @@ def load_ids(path: Path) -> list[str]:
 
 
 def l2_normalize(v: np.ndarray) -> np.ndarray:
+    """L2-normalize vectors safely (avoids divide-by-zero)."""
     norms = np.linalg.norm(v, axis=1, keepdims=True)
     norms = np.maximum(norms, 1e-12)
     return v / norms
 
 
 def run_cmd(cmd: list[str]) -> None:
+    """Run a subprocess and fail hard if command returns non-zero."""
     subprocess.run(cmd, check=True)
 
 
 def ensure_embeddings(size_token: str, model_name: str, batch_size: int) -> None:
+    """Build embeddings on demand when cached artifacts are missing."""
     emb_path = Path("embeddings") / size_token / "embeddings.npy"
     ids_path = Path("embeddings") / size_token / "ids.txt"
     if emb_path.exists() and ids_path.exists():
@@ -126,6 +138,7 @@ def ensure_embeddings(size_token: str, model_name: str, batch_size: int) -> None
 
 
 def ensure_faiss_index(size_token: str) -> None:
+    """Build FAISS index on demand when missing."""
     index_path = Path("indexes/faiss") / size_token / "index.faiss"
     if index_path.exists():
         return
@@ -149,6 +162,7 @@ def benchmark_size(
     model: SentenceTransformer,
     k: int,
 ) -> dict:
+    """Measure dense retrieval latency for one corpus size."""
     index_path = Path("indexes/faiss") / size_token / "index.faiss"
     ids_path = Path("embeddings") / size_token / "ids.txt"
 
@@ -197,6 +211,7 @@ def benchmark_size(
 
 
 def print_summary(rows: list[dict]) -> None:
+    """Print dense benchmark summary table."""
     print("\nDense (SBERT + FAISS FlatIP) Latency Summary")
     print(
         f"{'size':>8} {'mean_ms':>10} {'median_ms':>10} {'p95_ms':>10} {'p99_ms':>10} {'qps':>10}"
@@ -209,6 +224,7 @@ def print_summary(rows: list[dict]) -> None:
 
 
 def main() -> None:
+    """Run end-to-end benchmark, creating artifacts only when needed."""
     args = parse_args()
     queries = load_queries(args.queries)
     if not queries:
