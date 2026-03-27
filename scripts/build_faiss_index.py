@@ -11,6 +11,7 @@ import numpy as np
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse embedding path and output index path."""
     parser = argparse.ArgumentParser(description="Build a FAISS IndexFlatIP.")
     parser.add_argument(
         "--embeddings_path",
@@ -28,6 +29,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Load vectors, construct FlatIP index, and persist to disk."""
     args = parse_args()
     start = time.perf_counter()
 

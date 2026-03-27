@@ -10,6 +10,8 @@ from sentence_transformers import SentenceTransformer
 
 
 class DenseFaissRetriever:
+    """Dense retriever backed by prebuilt FAISS index and SBERT embeddings."""
+
     def __init__(
         self,
         index_path: str = "indexes/faiss/10k/index.faiss",
@@ -28,6 +30,7 @@ class DenseFaissRetriever:
 
     @staticmethod
     def _load_ids(path: Path) -> list[str]:
+        """Load passage ids in the same row order as the embedding matrix."""
         ids: list[str] = []
         with path.open("r", encoding="utf-8") as f:
             for line in f:
@@ -38,11 +41,13 @@ class DenseFaissRetriever:
 
     @staticmethod
     def _l2_normalize(v: np.ndarray) -> np.ndarray:
+        """Normalize vectors to unit length before inner-product search."""
         norms = np.linalg.norm(v, axis=1, keepdims=True)
         norms = np.maximum(norms, 1e-12)
         return v / norms
 
     def search(self, query: str) -> list[dict]:
+        """Encode query and run FAISS top-k retrieval."""
         query_vec = self.model.encode([query], convert_to_numpy=True)
         query_vec = query_vec.astype(np.float32, copy=False)
         query_vec = self._l2_normalize(query_vec).astype(np.float32, copy=False)

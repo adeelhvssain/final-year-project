@@ -1,4 +1,8 @@
-"""Build shuffled corpus subsets from psgs_w100.tsv.gz."""
+"""Build shuffled corpus subsets from `psgs_w100.tsv.gz`.
+
+This script creates multiple corpus sizes for benchmarking by sampling and writing
+smaller JSONL files plus a simple manifest.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ SEED = 42
 
 
 def load_passages(input_path: Path, max_passages: int) -> list[dict]:
+    """Read raw wiki passages and keep only id/title/text fields."""
     passages: list[dict] = []
 
     with gzip.open(input_path, mode="rt", encoding="utf-8", newline="") as f:
@@ -48,12 +53,14 @@ def load_passages(input_path: Path, max_passages: int) -> list[dict]:
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> None:
+    """Write list of row dictionaries to JSONL."""
     with path.open("w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def main() -> None:
+    """Build shuffled subset corpora and emit a generation manifest."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     passages = load_passages(INPUT_PATH, MAX_PASSAGES)

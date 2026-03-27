@@ -7,6 +7,8 @@ from typing import Any
 
 
 class HybridRRFRetriever:
+    """Combines BM25 and dense hits with Reciprocal Rank Fusion."""
+
     def __init__(
         self,
         bm25_retriever: Any,
@@ -23,6 +25,7 @@ class HybridRRFRetriever:
 
     @staticmethod
     def _search_with_k(retriever: Any, query: str, k: int) -> list[dict]:
+        """Call a retriever with explicit `k` when supported."""
         try:
             return retriever.search(query, k=k)
         except TypeError:
@@ -37,6 +40,7 @@ class HybridRRFRetriever:
                 retriever.k = original_k
 
     def search(self, query: str) -> list[dict]:
+        """Fuse ranked BM25 and dense results using RRF and return top-k doc hits."""
         bm25_results = self._search_with_k(self.bm25_retriever, query, self.candidate_k)
         dense_results = self._search_with_k(self.dense_retriever, query, self.candidate_k)
 

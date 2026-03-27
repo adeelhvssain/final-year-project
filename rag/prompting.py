@@ -4,16 +4,19 @@ from __future__ import annotations
 
 
 def _clean(text: str) -> str:
+    """Normalize whitespace by collapsing excess spacing."""
     return " ".join(str(text).split()).strip()
 
 
 def _truncate(text: str, max_chars: int = 500) -> str:
+    """Trim long context text to a readable maximum length."""
     if len(text) <= max_chars:
         return text
     return text[: max_chars - 3].rstrip() + "..."
 
 
 def build_prompt(question: str, passages: list[str]) -> str:
+    """Build a compact question/context prompt with numbered passages."""
     cleaned_question = _clean(question)
 
     cleaned_passages = []

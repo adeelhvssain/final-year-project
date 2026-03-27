@@ -1,4 +1,9 @@
-"""Build dense SBERT embeddings for passage JSONL."""
+"""Build dense SBERT embeddings for passage JSONL.
+
+Outputs:
+- `embeddings.npy`: encoded passage vectors
+- `ids.txt`: ID order matching each embedding row
+"""
 
 from __future__ import annotations
 
@@ -12,6 +17,7 @@ from sentence_transformers import SentenceTransformer
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse model/input/output configuration for embedding build."""
     parser = argparse.ArgumentParser(description="Build dense embeddings from passages.")
     parser.add_argument(
         "--input",
@@ -41,6 +47,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def load_passages(input_path: Path) -> tuple[list[str], list[str]]:
+    """Load passage records and build text content to encode."""
     ids: list[str] = []
     contents: list[str] = []
     with input_path.open("r", encoding="utf-8") as f:
@@ -59,12 +66,14 @@ def load_passages(input_path: Path) -> tuple[list[str], list[str]]:
 
 
 def l2_normalize(vectors: np.ndarray) -> np.ndarray:
+    """Normalize each embedding row to unit norm."""
     norms = np.linalg.norm(vectors, axis=1, keepdims=True)
     norms = np.maximum(norms, 1e-12)
     return vectors / norms
 
 
 def main() -> None:
+    """Encode passages, save vectors, and persist passage IDs."""
     args = parse_args()
     start = time.perf_counter()
 

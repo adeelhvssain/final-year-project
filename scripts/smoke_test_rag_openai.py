@@ -1,4 +1,8 @@
-"""OpenAI-backed RAG smoke test using existing retrievers and local corpus files."""
+"""OpenAI-backed RAG smoke test using existing retrievers and local corpus files.
+
+Run this when you want a quick end-to-end check that retrieval + prompting +
+model response is working before running a full benchmark.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from openai import OpenAI
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(PROJECT_ROOT))
 
+# Core behavior settings used by all smoke-test queries below.
 SYSTEM_INSTRUCTION = (
     "Answer using ONLY the provided context. "
     "If the answer is not in the context, reply exactly: "
@@ -27,6 +32,7 @@ MODEL_NAME = "gpt-5-mini"
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse the CLI for a single-question smoke test run."""
     parser = argparse.ArgumentParser(description="OpenAI-backed RAG smoke test.")
     parser.add_argument(
         "--retriever",
@@ -57,10 +63,12 @@ def parse_args() -> argparse.Namespace:
 
 
 def normalize_whitespace(text: str) -> str:
+    """Collapse variable whitespace into a single-space format."""
     return " ".join(str(text).split()).strip()
 
 
 def preview_text(text: str, max_chars: int = 120) -> str:
+    """Return a short, clean passage preview for logs."""
     cleaned = normalize_whitespace(text)
     if len(cleaned) <= max_chars:
         return cleaned
@@ -68,6 +76,7 @@ def preview_text(text: str, max_chars: int = 120) -> str:
 
 
 def get_paths(size_token: str) -> dict[str, Path]:
+    """Build all corpus/index file paths for a given corpus size."""
     return {
         "corpus": PROJECT_ROOT / "data" / "processed" / f"passages_{size_token}.jsonl",
         "bm25_index": PROJECT_ROOT / "indexes" / "bm25" / size_token,
@@ -77,6 +86,7 @@ def get_paths(size_token: str) -> dict[str, Path]:
 
 
 def validate_required_files(retriever_name: str, paths: dict[str, Path]) -> None:
+    """Fail early if the selected retriever requires files that are missing."""
     required_paths = [paths["corpus"]]
 
     if retriever_name == "bm25":
@@ -95,6 +105,7 @@ def validate_required_files(retriever_name: str, paths: dict[str, Path]) -> None
 
 
 def load_env_or_raise() -> None:
+    """Load API credentials from .env and fail fast if missing."""
     env_path = PROJECT_ROOT / ".env"
     if not env_path.exists():
         raise FileNotFoundError(
@@ -111,6 +122,7 @@ def load_env_or_raise() -> None:
 
 
 def load_corpus_lookup(corpus_path: Path) -> dict[str, dict[str, str]]:
+    """Build an in-memory lookup from passage/doc id to passage content."""
     lookup: dict[str, dict[str, str]] = {}
     with corpus_path.open("r", encoding="utf-8") as f:
         for line in f:
@@ -139,6 +151,7 @@ def build_retriever(
     retrieve_k: int,
     final_k: int,
 ) -> Any:
+    """Create the selected retriever implementation."""
     if retriever_name == "bm25":
         from retrievers.bm25_pyserini import BM25PyseriniRetriever
 
@@ -186,6 +199,7 @@ def enrich_results_with_passages(
     corpus_lookup: dict[str, dict[str, str]],
     k: int,
 ) -> list[dict[str, Any]]:
+    """Attach passage text/title to retrieval hits for the top-k entries."""
     enriched: list[dict[str, Any]] = []
     for rank, item in enumerate(results[:k], start=1):
         doc_id = str(item.get("doc_id", "")).strip()
@@ -207,6 +221,7 @@ def enrich_results_with_passages(
 
 
 def print_retrieval_debug(passages: list[dict[str, Any]]) -> None:
+    """Print ranked passages in a readable format for quick inspection."""
     print("\n=== Retrieved Passages ===")
     if not passages:
         print("[none]")
@@ -223,6 +238,7 @@ def print_retrieval_debug(passages: list[dict[str, Any]]) -> None:
 
 
 def build_user_context(question: str, passages: list[dict[str, Any]]) -> str:
+    """Compose the model prompt context block."""
     lines = [f"Question: {normalize_whitespace(question)}", "", "Context passages:"]
     if not passages:
         lines.append("1. [No passages retrieved]")
@@ -238,6 +254,7 @@ def build_user_context(question: str, passages: list[dict[str, Any]]) -> str:
 
 
 def extract_answer_text(response: Any) -> str:
+    """Parse the final textual answer from the OpenAI responses object."""
     output_text = getattr(response, "output_text", None)
     if output_text:
         return str(output_text).strip()
@@ -287,6 +304,7 @@ def extract_answer_text(response: Any) -> str:
 
 
 def extract_refusal_text(response: Any) -> str:
+    """Parse any refusal text if the model did not provide an answer."""
     chunks: list[str] = []
 
     output_items = getattr(response, "output", None)

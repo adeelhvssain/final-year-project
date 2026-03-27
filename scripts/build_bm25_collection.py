@@ -1,4 +1,7 @@
-"""Build BM25 collection docs.jsonl from passage JSONL."""
+"""Build BM25 collection docs.jsonl from passage JSONL.
+
+Transforms passages into the `id` + `contents` format expected by Pyserini.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +11,7 @@ from pathlib import Path
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse input/output paths for the BM25 docs conversion."""
     parser = argparse.ArgumentParser(description="Build BM25 docs.jsonl collection.")
     parser.add_argument(
         "--input",
@@ -25,6 +29,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    """Convert passage rows into BM25 `docs.jsonl` format."""
     args = parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     output_path = args.output_dir / "docs.jsonl"

@@ -1,4 +1,7 @@
-"""Benchmark BM25 latency across multiple index sizes."""
+"""Benchmark BM25 retrieval latency across multiple index sizes.
+
+Useful for showing how BM25 search time changes as corpus cardinality grows.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +17,7 @@ from retrievers.bm25_pyserini import BM25PyseriniRetriever as BM25Retriever
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse CLI options for this benchmark script."""
     parser = argparse.ArgumentParser(description="Benchmark BM25 retrieval latency.")
     parser.add_argument(
         "--queries",
@@ -38,6 +42,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def parse_size_token(token: str) -> int:
+    """Convert a corpus size token into an integer sample size."""
     t = token.strip().lower()
     if t.endswith("k"):
         return int(t[:-1]) * 1_000
@@ -47,6 +52,7 @@ def parse_size_token(token: str) -> int:
 
 
 def load_queries(path: Path) -> list[str]:
+    """Load query text values from `evaluation/*.jsonl` rows."""
     queries: list[str] = []
     with path.open("r", encoding="utf-8") as f:
         for line in f:
@@ -61,6 +67,7 @@ def load_queries(path: Path) -> list[str]:
 
 
 def percentile(values: list[float], p: float) -> float:
+    """Return percentile value using linear interpolation."""
     if not values:
         return 0.0
     xs = sorted(values)
@@ -80,6 +87,7 @@ def benchmark_size(
     k: int,
     runs: int,
 ) -> dict:
+    """Benchmark one corpus size for one `k` and optional repeated run count."""
     index_dir = Path("indexes") / "bm25" / size_token
     retriever = BM25Retriever(index_dir=str(index_dir), k=k)
 
@@ -119,6 +127,7 @@ def benchmark_size(
 
 
 def print_summary(rows: list[dict]) -> None:
+    """Display a readable summary of BM25 latency metrics."""
     print("\nBM25 Latency Summary")
     print(
         f"{'size':>8} {'mean_ms':>10} {'median_ms':>10} {'p95_ms':>10} {'p99_ms':>10} {'qps':>10}"
@@ -131,6 +140,7 @@ def print_summary(rows: list[dict]) -> None:
 
 
 def main() -> None:
+    """Orchestrate per-size benchmarks and write output JSONL."""
     args = parse_args()
     queries = load_queries(args.queries)
     if not queries:
