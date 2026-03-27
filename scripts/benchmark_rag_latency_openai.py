@@ -446,46 +446,6 @@ def is_response_successful(answer: str) -> bool:
     return not normalized.startswith("i dont know")
 
 
-def is_exact_match(answer: str, gold_answer: str | None) -> bool | None:
-    """Exact normalized equality check when gold answer is available."""
-    if gold_answer is None:
-        return None
-    normalized_gold = normalize_answer_text(gold_answer)
-    if not normalized_gold:
-        return None
-    return normalize_answer_text(answer) == normalized_gold
-
-
-def is_substring_match(answer: str, gold_answer: str | None) -> bool | None:
-    """Check either direction substring inclusion for partial credit behavior."""
-    if gold_answer is None:
-        return None
-    normalized_gold = normalize_answer_text(gold_answer)
-    normalized_answer = normalize_answer_text(answer)
-    if not normalized_gold or not normalized_answer:
-        return None
-    return (
-        normalized_gold in normalized_answer
-        or normalized_answer in normalized_gold
-    )
-
-
-def is_supported_by_context(
-    passages: list[dict[str, str]],
-    gold_answer: str | None,
-) -> bool | None:
-    """Check whether the gold answer text appears in any retrieved passage."""
-    if gold_answer is None:
-        return None
-    normalized_gold = normalize_answer_text(gold_answer)
-    if not normalized_gold:
-        return None
-    return any(
-        normalized_gold in normalize_answer_text(passage.get("text", ""))
-        for passage in passages
-    )
-
-
 def run_one_api_call(
     client: OpenAI,
     question: str,
@@ -559,39 +519,6 @@ def summarise_metrics(
     response_rate_pct = (
         response_count / n_queries * 100.0 if n_queries > 0 else 0.0
     )
-    exact_match_rows = [
-        row for row in per_query_rows if row.get("exact_match") is not None
-    ]
-    exact_match_count = sum(
-        1 for row in exact_match_rows if row.get("exact_match", False)
-    )
-    exact_match_rate_pct = (
-        exact_match_count / len(exact_match_rows) * 100.0
-        if exact_match_rows
-        else 0.0
-    )
-    substring_match_rows = [
-        row for row in per_query_rows if row.get("substring_match") is not None
-    ]
-    substring_match_count = sum(
-        1 for row in substring_match_rows if row.get("substring_match", False)
-    )
-    substring_match_rate_pct = (
-        substring_match_count / len(substring_match_rows) * 100.0
-        if substring_match_rows
-        else 0.0
-    )
-    supported_rows = [
-        row for row in per_query_rows if row.get("supported_by_context") is not None
-    ]
-    supported_by_context_count = sum(
-        1 for row in supported_rows if row.get("supported_by_context", False)
-    )
-    supported_by_context_rate_pct = (
-        supported_by_context_count / len(supported_rows) * 100.0
-        if supported_rows
-        else 0.0
-    )
 
     return {
         "method": method,
@@ -599,12 +526,6 @@ def summarise_metrics(
         "n_queries": n_queries,
         "response_count": response_count,
         "response_rate_pct": round(response_rate_pct, 2),
-        "exact_match_count": exact_match_count,
-        "exact_match_rate_pct": round(exact_match_rate_pct, 2),
-        "substring_match_count": substring_match_count,
-        "substring_match_rate_pct": round(substring_match_rate_pct, 2),
-        "supported_by_context_count": supported_by_context_count,
-        "supported_by_context_rate_pct": round(supported_by_context_rate_pct, 2),
         "mean_retrieval_ms": round(statistics.mean(retrieval_ms), 4) if retrieval_ms else 0.0,
         "median_retrieval_ms": round(statistics.median(retrieval_ms), 4) if retrieval_ms else 0.0,
         "p95_retrieval_ms": round(percentile(retrieval_ms, 0.95), 4),
@@ -674,7 +595,6 @@ def benchmark_combination(
     for item in queries:
         qid = item["qid"]
         query = item["query"]
-        gold_answer = item.get("answer", "")
 
         retrieval_time_s = 0.0
         generation_time_s = 0.0
@@ -706,33 +626,6 @@ def benchmark_combination(
 
         total_time_s = time.perf_counter() - total_start
         response_success = is_response_successful(answer)
-        response_label = "answered" if response_success else "fallback"
-        exact_match = is_exact_match(answer, gold_answer)
-        substring_match = is_substring_match(answer, gold_answer)
-        supported_by_context = is_supported_by_context(passages, gold_answer)
-        if gold_answer is None:
-            exact_match = None
-            substring_match = None
-            supported_by_context = None
-
-        if gold_answer is None:
-            failure_type = "no_gold_reference"
-        elif supported_by_context is True and not response_success:
-            failure_type = "generation_failed"
-        elif supported_by_context is False and not response_success:
-            failure_type = "retrieval_failed"
-        elif response_success and substring_match is False:
-            failure_type = "hallucinated_or_incorrect"
-        elif response_success:
-            if exact_match is True:
-                failure_type = "exact_match"
-            elif substring_match is True:
-                failure_type = "substring_match"
-            else:
-                failure_type = "answered"
-        else:
-            failure_type = "unclassified"
-
         retrieved_titles = [p.get("title", "") for p in passages]
         retrieved_passage_snippets = [
             (normalize_whitespace(p.get("text", ""))[:200]) for p in passages
@@ -748,13 +641,7 @@ def benchmark_combination(
             "generation_time_s": round(generation_time_s, 6),
             "total_time_s": round(total_time_s, 6),
             "answer": answer,
-            "gold_answer": gold_answer,
-            "response_label": response_label,
             "response_success": response_success,
-            "exact_match": exact_match,
-            "substring_match": substring_match,
-            "supported_by_context": supported_by_context,
-            "failure_type": failure_type,
             "doc_ids": doc_ids,
             "retrieved_titles": retrieved_titles,
             "retrieved_passage_snippets": retrieved_passage_snippets,
@@ -780,7 +667,7 @@ def print_console_summary(rows: list[dict[str, Any]]) -> None:
     print(
         f"{'retriever':>10} {'size':>6} {'mean_ret_ms':>12} "
         f"{'mean_gen_ms':>12} {'mean_total_ms':>13} {'qps':>8} "
-        f"{'response_%':>10} {'exact_match_%':>13} {'substring_match_%':>16} {'supported_%':>11}"
+        f"{'response_%':>10}"
     )
     for row in rows:
         print(
@@ -789,10 +676,7 @@ def print_console_summary(rows: list[dict[str, Any]]) -> None:
             f"{row['mean_generation_ms']:>12.4f} "
             f"{row['mean_total_ms']:>13.4f} "
             f"{row['qps']:>8.4f} "
-            f"{row['response_rate_pct']:>10.2f} "
-            f"{row['exact_match_rate_pct']:>13.2f} "
-            f"{row['substring_match_rate_pct']:>16.2f} "
-            f"{row['supported_by_context_rate_pct']:>11.2f}"
+            f"{row['response_rate_pct']:>10.2f}"
         )
 
 
